@@ -8,6 +8,8 @@ var live:bool
 var bodies:Array = []
 var fixed := false
 var relaxed := false
+var weightless := false
+var ghosted := false
 var hp := 100.0
 var active := false
 var age := 0.0
@@ -73,7 +75,7 @@ func build(kind:String, at:Vector2):
 			var joint = PinJoint2D.new()
 			joints[d[1]] = joint
 			joint.position = at+Vector2(d[2],d[3])*3.0
-			joint.angular_limit_enabled = true
+			joint.angular_limit_enabled = false
 			joint.angular_limit_lower = d[4]
 			joint.angular_limit_upper = d[5]
 			joint.bias = 0.45
@@ -106,6 +108,7 @@ func balance(gravity:float):
 	var p = body.position
 	var ray = PhysicsRayQueryParameters2D.create(p,p+Vector2(0,116),3,own)
 	var hit = get_world_2d().direct_space_state.intersect_ray(ray)
+	if not hit or body.linear_velocity.y>760: return
 	if hit and hit.normal.y < -0.55 and hit.position.y>p.y+10:
 		var v = body.linear_velocity
 		if hit.collider is RigidBody2D:
@@ -125,7 +128,7 @@ func serialize():
 	var states = []
 	for b in bodies:
 		states.append([b.transform,b.linear_velocity,b.angular_velocity])
-	return [id,fixed,relaxed,hp,active,age,stun,fuse,states,organs.duplicate(),air,broken.duplicate(),wounds.duplicate()]
+	return [id,fixed,relaxed,hp,active,age,stun,fuse,states,organs.duplicate(),air,broken.duplicate(),wounds.duplicate(),weightless,ghosted]
 
 func restore(data):
 	lock(data[1])
@@ -142,6 +145,9 @@ func restore(data):
 		b.linear_velocity = state[1]
 		b.angular_velocity = state[2]
 
+	if data.size()>=15:
+		weightless=data[13]
+		set_ghost(data[14])
 	if data.size()>9:
 		organs = data[9].duplicate()
 		air = data[10]
@@ -185,3 +191,25 @@ func breathe(dt,under):
 		if air<=0: hp=maxf(0,hp-24*dt)
 	else: air=minf(8,air+dt*3)
 	if organs[3]<=0: hp=maxf(0,hp-4*dt)
+
+# Wrap relative angles through ±PI and ease into the stop instead of
+# imposing an instantaneous angular correction in the pin solver.
+func flex(dt):
+	for d in C.JOINTS:
+		if not joints.has(d[1]): continue
+		var a=bodies[d[0]]
+		var b=bodies[d[1]]
+		var angle=angle_difference(a.rotation,b.rotation)
+		var diff=clampf(angle,d[4],d[5])-angle
+		var rel=b.angular_velocity-a.angular_velocity
+		var correction=clampf((diff*230.0-rel*(15.0 if absf(diff)>0.015 else 2.0))*dt,-3.5,3.5)
+		b.angular_velocity+=correction*0.8
+		a.angular_velocity-=correction*0.2
+
+func set_ghost(value):
+	ghosted=value
+	for b in bodies:
+		b.collision_layer = 4 if ghosted else 1
+		b.collision_mask = 2 if ghosted else 3
+		b.modulate.a = 0.62 if ghosted else 1.0
+		b.sleeping=false

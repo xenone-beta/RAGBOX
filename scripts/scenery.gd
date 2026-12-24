@@ -30,8 +30,8 @@ func _draw():
 	var area = Rect2(a,b-a)
 	draw_rect(area,Color("111a27"))
 	if not lake and settings.get("studio",true):
-		var mid = Color("41464a") if night else Color("abaeaa")
-		var seam = Color("363b3e") if night else Color("939995")
+		var mid = Color("41464a") if night else Color("a7b3b0")
+		var seam = Color("363b3e") if night else Color("939f9e")
 		draw_rect(area,mid)
 		for i in range(floori(a.x/48),ceili(b.x/48)):
 			var x=i*48
@@ -40,6 +40,17 @@ func _draw():
 				draw_rect(Rect2(x-1,j*48-1,2,2),seam.darkened(0.13))
 		for j in range(floori(a.y/48),ceili(b.y/48)):
 			draw_line(Vector2(a.x,j*48),Vector2(b.x,j*48),seam,0.8)
+		# High windows cast angled light across the concrete panels.
+		for section in range(floori(a.x/480)-1,ceili(b.x/480)+1):
+			var x=section*480
+			for i in 3:
+				var p=Vector2(x-160+i*42,-280)
+				var tint=Color("adceff0b") if night else Color("ffffdf22")
+				draw_colored_polygon(PackedVector2Array([p,p+Vector2(35,0),p+Vector2(171,280),p+Vector2(136,280)]),tint)
+			var mark=Vector2(x+144,-168)
+			draw_string(preload("res://art/ui/RussoOne.ttf"),mark,"R / "+str(posmod(section,99)+1).pad_zeros(2),HORIZONTAL_ALIGNMENT_LEFT,-1,20,Color("19262a26"))
+			for i in 4:
+				draw_rect(Rect2(x+144+i*6,-162,4,2),Color("19262a30"))
 		for j in range(12):
 			draw_rect(Rect2(a.x,-36+j*3,area.size.x,3),Color(0.04,0.06,0.09,j*0.015))
 		if b.y>0:
@@ -47,6 +58,14 @@ func _draw():
 			draw_rect(Rect2(a.x,0,area.size.x,2),Color("202528"))
 			draw_rect(Rect2(a.x,2,area.size.x,2),Color("545a60"))
 			for col in range(floori(a.x/96),ceili(b.x/96)):
+				var x=col*96
+				draw_rect(Rect2(x+4,7,88,2),Color("10171977"))
+				draw_rect(Rect2(x+5,10,86,1),Color("72807d55"))
+				for k in [6,87]:
+					draw_rect(Rect2(x+k,15,3,3),Color("20272a"))
+				if posmod(col,4)==1:
+					for k in 6:
+						for j in 5: draw_rect(Rect2(x+23+k*8-j,14+j,4,1),Color("d6ad53"))
 				draw_rect(Rect2(col*96,2,1,b.y),Color("16192068"))
 	elif not lake:
 		var y = floorf(a.y/320.0)*320
@@ -112,6 +131,17 @@ func _draw():
 		for i in range(floori(a.y/16),ceili(b.y/16)):
 			draw_line(Vector2(a.x,i*16),Vector2(b.x,i*16),Color("deffff38"),0.5)
 
+	# Footprint shadows stay on the receiving plane as the camera moves.
+	for e in $Props.get_children():
+		var body=e.main()
+		var p=body.position/3.0
+		var ground=204 if lake and absf(p.x)<230 else 0
+		var height=ground-p.y-(33 if e.live else body.size_px.y/6)
+		if height>100 or p.x<a.x-60 or p.x>b.x+60: continue
+		var radius=clampf(body.size_px.x/5+7,12,54)
+		var opacity=clampf(0.65-height*0.006,0.05,0.65)
+		draw_texture_rect(images.glow,Rect2(p.x-radius,ground-3,radius*2,8),false,Color(0.01,0.025,0.04,opacity))
+
 func water(n):
 	n.draw_set_transform(Vector2.ZERO,0,Vector2.ONE*3)
 	n.draw_rect(Rect2(-230,22,460,182),Color("0c3f748d") if settings.night else Color("27bbdf64"))
@@ -122,3 +152,4 @@ func water(n):
 		var x = roundf(-221+fposmod(i*81.3,435)+sin(clock+i)*3)
 		n.draw_rect(Rect2(x,25+pow(fposmod(i*2.708,1),3)*150,3+i%11,1),Color("b1faff66"))
 	n.draw_set_transform(Vector2.ZERO)
+

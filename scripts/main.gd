@@ -2,12 +2,12 @@ extends Node
 const C = preload("res://scripts/catalog.gd")
 const MAP = preload("res://scenes/Sandbox.tscn")
 const FONT = preload("res://art/ui/RussoOne.ttf")
-const NORMAL = Color("354357")
-const DARK = Color("1c2633")
-const EDGE = Color("101722")
-const LIME = Color("b0f344")
+const NORMAL = Color("303739")
+const DARK = Color("1c2224")
+const EDGE = Color("111719")
+const LIME = Color("bafa58")
 const WHITE = Color("f1f6fc")
-const DIM = Color("a6b8cb")
+const DIM = Color("abbcbe")
 const LEVELS = ["Бесконечная","Озеро"]
 const DEFAULTS = {"volume":48,"gravity":16,"night":false,"fx":true,"shake":true,"anatomy":false,"grid":false,"snap":false,"fps":false,"hints":true,"studio":true}
 const HELP = [
@@ -31,6 +31,7 @@ var modal := ""
 var paused := false
 var speed := 1.0
 var palette_drag = ""
+var ghost = null
 var catalog_open := true
 var category := 0
 var settings:Dictionary = DEFAULTS.duplicate()
@@ -86,10 +87,12 @@ func box_style(fill,edge=EDGE,width=0,depth=0):
 	s.bg_color = fill
 	s.border_color = edge
 	s.set_border_width_all(width)
-	s.set_corner_radius_all(3)
-	s.shadow_size = 0
+	s.set_corner_radius_all(6 if playing else 4)
+	s.shadow_size = 5 if width>1 else 0
+	s.shadow_offset=Vector2(0,3)
+	s.shadow_color=Color("06141440")
 	if depth:
-		s.border_width_bottom = depth
+		s.border_width_bottom = 2 if playing else depth
 		s.border_color = fill.darkened(0.35)
 	return s
 
@@ -161,6 +164,7 @@ func toast(s):
 func sync_pause():
 	get_tree().paused = not playing or paused or modal!=""
 	Engine.time_scale = speed if playing and modal=="" else 1.0
+	Engine.physics_ticks_per_second = 200 if Engine.time_scale>1.0 else 100
 
 func main_menu():
 	playing = false
@@ -181,7 +185,7 @@ func main_menu():
 		button(hud,168,y+4,386,h-8,r[0],r[1],r[2],big,"",32 if big else 25)
 		y+=h+17
 	text(hud,"RAGBOX",27,755,100,30,17,LIME)
-	text(hud,"/    0.1.2  ALPHA",119,755,260,30,16,DIM)
+	text(hud,"/    0.1.3  ALPHA",119,755,260,30,16,DIM)
 	button(hud,1364,737,50,50,"files","","save",false,"Сохранения")
 	if world: button(hud,1148,737,202,50,"resume","Продолжить","",true)
 
@@ -317,46 +321,46 @@ func resume():
 
 func draw_hud():
 	clear(hud)
-	box(hud,19,18,234,67)
+	var rail = box(hud,18,18,222,60,Color("141a1cee"),1)
 	for i in 4:
-		button(hud,28+i*55,26,50,50,["pause","inv","files","settings"][i],"",["menu","inventory","save","settings"][i],i==1 and catalog_open,["Пауза · Esc","Каталог · Tab","Сохранения","Настройки"][i])
-	box(hud,1010,18,411,67)
-	button(hud,1019,26,50,50,"time","","play" if paused else "pause",paused,"Пауза · Пробел")
-	button(hud,1074,26,50,50,"step","","step",false,"Один шаг · .")
+		button(rail,6+i*53,6,49,48,["pause","inv","files","settings"][i],"",["menu","inventory","save","settings"][i],i==1 and catalog_open,["Меню · Esc","Каталог · Tab","Сохранения","Настройки"][i])
+	var clock_panel=box(hud,1056,18,366,60,Color("151b1def"),1)
+	button(clock_panel,6,6,48,48,"time","","play" if paused else "pause",paused,"Пауза · Пробел")
+	button(clock_panel,58,6,46,48,"step","","step",false,"Один шаг · .")
 	for i in 4:
 		var n = [0.25,0.5,1.0,2.0][i]
-		button(hud,1130+i*72,26,66,50,"speed"+str(i),["0.25×","0.5×","1×","2×"][i],"",speed==n)
-	box(hud,1354,99,67,122)
-	button(hud,1362,107,50,50,"undo","","undo",false,"Отмена · Ctrl + Z")
-	button(hud,1362,162,50,50,"clear","","delete",false,"Очистить сцену")
-	box(hud,1244,723,177,67)
+		button(clock_panel,108+i*63,6,59,48,"speed"+str(i),["0.25×","0.5×","1×","2×"][i],"",speed==n,"",17)
+	var actions=box(hud,1362,90,60,113,Color("151b1ded"),1)
+	button(actions,6,6,48,48,"undo","","undo",false,"Отмена · Ctrl + Z")
+	button(actions,6,59,48,48,"clear","","delete",false,"Очистить сцену")
+	var zoom_panel=box(hud,1254,730,168,62,Color("151b1ded"),1)
 	for i in 3:
 		var k = ["minus","home","plus"][i]
-		button(hud,1252+i*55,731,50,50,k,"",k,false,["Отдалить","Вернуть камеру · Home","Приблизить"][i])
-	box(hud,461,719,518,71)
+		button(zoom_panel,6+i*53,7,49,48,k,"",k,false,["Отдалить","Вернуть камеру · Home","Приблизить"][i])
+	var tools=box(hud,452,720,536,72,Color("141a1cf5"),1)
 	for i in C.TOOLS.size():
 		var def = C.TOOLS[i]
 		var selected = world.tool==def[0]
-		var b = button(hud,470+i*63,727,58,55,"tool-"+def[0],"",def[0],selected,def[1]+" · "+str(i+1))
-		text(b,str(i+1),45,36,14,15,12,DARK if selected else DIM)
-	var status = box(hud,19,740,365,45,Color("16202dda"),0)
-	text(status,LEVELS[world.level],13,0,160,45,16,LIME)
-	stats = text(status,"",150,0,209,45,15)
+		var b = button(tools,7+i*66,7,60,58,"tool-"+def[0],"",def[0],selected,def[1]+" · "+str(i+1))
+		text(b,str(i+1),45,39,14,15,12,DARK if selected else DIM)
+	var status = box(hud,18,750,320,42,Color("151a1edf"),0)
+	text(status,LEVELS[world.level],13,0,139,42,15,LIME)
+	stats = text(status,"",150,0,165,42,14)
 	if catalog_open:
 		var group = C.CATEGORIES[category]
-		var inv = box(hud,17,99,234,99+ceili(group.size()*0.5)*81,Color("1a2330ec"),2)
+		var inv = box(hud,18,90,222,108+ceili(group.size()*0.5)*95,Color("171d20ed"),1)
 		for i in 4:
-			button(inv,9+i*55,9,51,48,"cat"+str(i),"",["people","box","bolt","burst"][i],category==i,["Овощи","Предметы","Механизмы","Оружие"][i])
-		text(inv,["ОВОЩИ","ПРЕДМЕТЫ","МЕХАНИЗМЫ","ОРУЖИЕ"][category],12,60,182,32,16,DIM)
-		text(inv,str(group.size()),191,60,30,32,15,DIM,HORIZONTAL_ALIGNMENT_RIGHT)
+			button(inv,6+i*53,6,49,47,"cat"+str(i),"",["people","box","bolt","burst"][i],category==i,["Овощи","Предметы","Механизмы","Оружие"][i])
+		text(inv,["ОВОЩИ","ПРЕДМЕТЫ","МЕХАНИЗМЫ","ОРУЖИЕ"][category],13,56,180,36,16,WHITE)
+		text(inv,str(group.size()).pad_zeros(2),176,56,32,36,14,LIME,HORIZONTAL_ALIGNMENT_RIGHT)
 		for i in group.size():
 			var key = group[i]
 			var sel = world.tool=="spawn" and world.item==key
-			var b = button(inv,9+(i%2)*111,92+floori(i/2.0)*81,105,76,"item-"+key,"","",sel)
-			var tex = world.cache[key] if category!=0 else load("res://art/actors/"+key+"_0.png")
+			var b = button(inv,7+(i%2)*107,94+floori(i/2.0)*95,101,89,"item-"+key,"","",sel,C.NAMES[key]+" · перетащить в сцену")
+			var tex = world.cache[key]
 			b.button_down.connect(begin_place.bind(key))
-			picture(b,tex,12,4,81,46)
-			text(b,C.NAMES[key],0,49,105,24,14,DARK if sel else WHITE,HORIZONTAL_ALIGNMENT_CENTER)
+			picture(b,tex,8,2,85,65)
+			text(b,C.NAMES[key],0,63,101,22,14,DARK if sel else WHITE,HORIZONTAL_ALIGNMENT_CENTER)
 	if settings.hints:
 		var tips = {"hand":"Shift + ЛКМ — выделить    /    ПКМ — действия","rope":"Протяни верёвку от предмета","spring":"Протяни пружину от предмета","weld":"Протяни сварку между предметами","ice":"ЛКМ — закрепить или отпустить","bolt":"ЛКМ — активировать или отключить","delete":"ЛКМ — удалить объект","burst":"ЛКМ — взрыв в точке курсора","spawn":C.NAMES[world.item]+"   ·   ЛКМ — поставить   /   ПКМ — отмена"}
 		var hint = box(hud,438,667,564,37,Color("101823d9"),0)
@@ -385,6 +389,9 @@ func context(e,pos):
 		var held = world.grip_for(e)
 		rows.insert(1,["grip","Бросить · G" if held else "Взять в руку · G"])
 		if held: rows[0][1]="Применить оружие · F"
+	rows.insert(rows.size()-1,["follow","Отвязать камеру" if world.follow==e else "Следить камерой"])
+	rows.insert(rows.size()-1,["gravity","Вернуть гравитацию" if e.weightless else "Убрать гравитацию"])
+	rows.insert(rows.size()-1,["ghost","Включить столкновения" if e.ghosted else "Отключить столкновения"])
 	if e in world.selected and world.selected.size()>1:
 		rows=[["batch-copy","Копировать группу"],["batch-ice","Фиксация группы"],["batch-delete","Удалить группу"]]
 	var h = 54+rows.size()*44
@@ -507,6 +514,10 @@ func _process(dt):
 			notice.queue_free()
 			notice = null
 	if not playing: return
+	if is_instance_valid(ghost):
+		var mouse=hud.get_local_mouse_position()
+		ghost.position=mouse-Vector2(52,63)
+		ghost.visible=mouse.x>242
 	if is_instance_valid(stats):
 		stats.text = "%d шт."%world.things.size()+("   ·   %d FPS"%Engine.get_frames_per_second() if settings.fps else "")+("   ·   ПАУЗА" if paused else "")
 	world.over = modal=="" and get_viewport().gui_get_hovered_control()==null
@@ -515,7 +526,12 @@ func _process(dt):
 	if not Input.is_key_pressed(KEY_CTRL):
 		dir.x += int(Input.is_physical_key_pressed(KEY_D))-int(Input.is_physical_key_pressed(KEY_A))
 		dir.y += int(Input.is_physical_key_pressed(KEY_S))-int(Input.is_physical_key_pressed(KEY_W))
+	if world.follow and dir.length_squared()==0 and not world.pan:
+		var camera=world.get_node("Camera")
+		var delta=world.follow.main().position-camera.position
+		world.shift(delta*(1.0-exp(-8*dt/speed)))
 	if dir.length_squared()>0:
+		world.follow=null
 		world.shift(dir.normalized()*dt*600/speed/world.get_node("Camera").zoom.x)
 	world.cursor = world.get_global_mouse_position()
 	var hint = hud.get_node_or_null("Hint/HintText")
@@ -529,15 +545,20 @@ func _process(dt):
 				var entity=body.get_parent()
 				if world.grip_for(entity): hint.text="F — применить оружие   ·   G — бросить"
 				elif entity.id in C.WEAPONS: hint.text="G — в руку   ·   F — применить   ·   Q / E — повернуть"
+	if hint:
+		hint.get_parent().visible = world.tool!="hand" or not world.selected.is_empty() or hint.text!=hint.get_meta("default")
 	if world.grab: world.drag(world.cursor)
 	if paused: world.refresh()
 
 func begin_place(key):
 	palette_drag=key
+	ghost=picture(hud,world.cache[key],0,0,105,127,Color(1,1,1,0.73))
+	ghost.hide()
 
 func _input(event):
 	if event is InputEventMouseButton and not event.pressed and playing and modal=="":
 		if palette_drag!="" and event.button_index==MOUSE_BUTTON_LEFT:
+			if is_instance_valid(ghost): ghost.queue_free()
 			var key=palette_drag
 			palette_drag=""
 			if event.position.x>260 and event.position.y>88 and event.position.y<705 and event.position.x<1345:
@@ -607,8 +628,14 @@ func _unhandled_input(event):
 			if event.shift_pressed:
 				world.cancel()
 				world.marquee=point
-			else: world.down(point,paused)
-		MOUSE_BUTTON_MIDDLE: world.pan = true
+			elif event.double_click and world.hit(point):
+				context(world.hit(point).get_parent(),event.position)
+			else:
+				world.down(point,paused)
+				if world.pan: world.follow=null
+		MOUSE_BUTTON_MIDDLE:
+			world.follow=null
+			world.pan = true
 		MOUSE_BUTTON_RIGHT:
 			var b = world.hit(point)
 			if b: context(b.get_parent(),event.position)

@@ -13,7 +13,7 @@ func _integrate_forces(state:PhysicsDirectBodyState2D):
 		var other = state.get_contact_collider_object(i)
 		var relative = previous_velocity - state.get_contact_collider_velocity_at_position(i)
 		var normal = state.get_contact_local_normal(i)
-		touch_speed = maxf(touch_speed, absf(relative.dot(normal)))
+		touch_speed = maxf(touch_speed, maxf(0.0,-relative.dot(normal)))
 		if other is RigidBody2D:
 			touched_item = true
 			if other.get_parent().id == "spring":

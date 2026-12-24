@@ -9,6 +9,7 @@ var traces := []
 var ties:Array = []
 var fx:Array = []
 var history:Array = []
+var follow = null
 var selected = []
 var marquee = null
 var grab = null
@@ -72,8 +73,9 @@ func bank(p,sz):
 	$Ground.add_child(shape)
 
 func center_camera():
-	$Camera.position = Vector2(-267,-36) if lake else Vector2(0,-240)
-	$Camera.zoom = Vector2.ONE*(0.62 if lake else 0.85)
+	follow=null
+	$Camera.position = Vector2(-267,-36) if lake else Vector2(-40,-194)
+	$Camera.zoom = Vector2.ONE*(0.67 if lake else 1.08)
 	$Camera.force_update_scroll()
 	refresh()
 
@@ -109,6 +111,7 @@ func remove_entity(e):
 		cancel()
 	untie(e)
 	count -= e.bodies.size()
+	if follow==e: follow=null
 	selected.erase(e)
 	things.erase(e)
 	$Props.remove_child(e)
@@ -197,10 +200,19 @@ func up(p):
 
 func interact(e,what):
 	if not things.has(e): return
+	if what=="follow":
+		follow=null if follow==e else e
+		return
 	checkpoint()
 	var b = e.main()
 	match what:
 		"grip": equip(e)
+		"gravity":
+			e.weightless=not e.weightless
+			for part in e.bodies:
+				part.sleeping=false
+				part.gravity_scale=0.0 if e.weightless else settings.gravity/16.0
+		"ghost": e.set_ghost(not e.ghosted)
 		"delete": remove_entity(e)
 		"ice": e.lock(not e.fixed)
 		"heal":
@@ -274,7 +286,7 @@ func tension(dt):
 			var actor=l[1].get_parent()
 			if actor.hp<=0 or actor.detached(5):
 				release_link(l)
-			elif not actor.relaxed:
+			elif not actor.relaxed and not grab:
 				for idx in [4,5]:
 					var arm=actor.bodies[idx]
 					arm.angular_velocity=clampf(angle_difference(arm.rotation,-1.45)*18,-9,9)
@@ -407,12 +419,13 @@ func simulate(e,dt):
 		return
 	if e.active: machinery(e)
 	if e.fixed: return
-	var g = settings.gravity*96.0
+	var g = 0.0 if e.weightless else settings.gravity*96.0
+	if e.live: e.flex(dt)
 	var submerged = lake and absf(main.position.x)<690 and main.position.y>36
 	if e.live and e.hp>0 and not e.relaxed and e.stun<=0 and not submerged and g>0 and not e.detached(7) and not e.detached(9) and (not grab or grab.get_parent()!=e):
 		e.balance(g)
 	for b in e.bodies:
-		b.gravity_scale = settings.gravity/16.0
+		b.gravity_scale = g/1536.0
 		var hit_speed = b.touch_speed
 		if b.touched_spring and b.linear_velocity.y>-1050:
 			b.linear_velocity.y = -1080
@@ -446,9 +459,23 @@ func _physics_process(dt):
 		if t[2]<=0: traces.erase(t)
 	if grab and not drag_static:
 		var off = hold.rotated(grab.rotation)
-		var v = grab.linear_velocity+Vector2(-off.y,off.x)*grab.angular_velocity
-		var acc = ((cursor-grab.position-off)*1180-v*53).limit_length(62000)
-		grab.apply_force(acc*grab.mass,off)
+		# A damped centre drive keeps corner grabs from feeding angular velocity
+		# back into the next force step. Gravity compensation includes attached limbs.
+		var e=grab.get_parent()
+		var ratio=0.0 if grab.wet else 1.0
+		if e.live and not e.detached(grab.index) and not grab.wet:
+			ratio=clampf(e.total_mass/grab.mass,1,16)
+		var err=cursor-grab.position-off
+		var goal=(err*22.0).limit_length(1580)
+		var acc=(goal-grab.linear_velocity)*62.0
+		var pull=acc.limit_length(46000)+Vector2.UP*96*settings.gravity*ratio*(0 if e.weightless else 1)
+		grab.apply_central_force(pull*grab.mass)
+		grab.angular_velocity*=0.68
+		if e.live:
+			for part in e.bodies:
+				part.angular_velocity*=0.88
+				part.linear_velocity*=0.957
+
 	tension(dt)
 	for e in things.duplicate():
 		simulate(e,dt)
@@ -476,20 +503,40 @@ func draw_front():
 		if e.fixed:
 			n.draw_rect(Rect2(b.position-Vector2(6,6),Vector2(12,12)),Color("123745"))
 			n.draw_rect(Rect2(b.position-Vector2(3,3),Vector2(6,6)),Color("75faff"))
+		if follow==e:
+			var top=b.position-Vector2(0,151 if e.live else b.size_px.y/2+22)
+			n.draw_colored_polygon(PackedVector2Array([top+Vector2(-9,-7),top+Vector2(9,-7),top+Vector2(0,3)]),Color("bafa58"))
 		if e.active:
 			n.draw_texture(images.glow,b.position-Vector2(64,64),Color("adff4566"))
 			n.draw_circle(b.position,5,Color.GREEN_YELLOW)
 		if e.live:
+			for leg in [7,9]:
+				var foot=e.bodies[leg]
+				n.draw_set_transform(foot.position,foot.rotation)
+				n.draw_rect(Rect2(-8,10,24,10),Color("21252a"))
+				n.draw_rect(Rect2(-6,11,20,4),Color("485359"))
+				n.draw_rect(Rect2(10,12,4,3),Color("c4d5cb"))
+			n.draw_set_transform(Vector2.ZERO)
 			for idx in e.wounds:
 				var limb=e.bodies[idx]
-				n.draw_rect(Rect2(limb.position-Vector2(5,5),Vector2(10,10)),Color("993132"))
+				n.draw_set_transform(limb.position,limb.rotation)
+				for k in range(mini(12,2+int(e.wounds[idx]/8))):
+					var pt=Vector2(sin(k*17+idx)*limb.size_px.x*0.27,cos(k*3.4)*limb.size_px.y*0.33)
+					n.draw_rect(Rect2(pt.round(),Vector2(5,5)),Color("983b31") if k%2 else Color("54272a"))
+				n.draw_set_transform(Vector2.ZERO)
 			if settings.anatomy:
 				for i in 4:
 					var part=e.bodies[0 if i==0 else 1]
 					var center=part.to_global(Vector2(0,[0,-17,0,18][i]))
 					var col=Color(["e4a8c9","ec8d92","e12d42","a66046"][i]) if e.organs[i]>0 else Color("42333a")
-					n.draw_circle(center,10,Color("271726"))
-					n.draw_circle(center,8,col)
+					var masks=[["0110110","1111111","1101011","1111111","0111110"],["0101010","1101011","1110111","1110111","1100011"],["0110110","1111111","0111110","0011100","0001000"],["0111110","1111111","1111100","1110000","0100000"]]
+					n.draw_set_transform(center,part.rotation)
+					for row in 5:
+						for col_idx in 7:
+							if masks[i][row][col_idx]=="1":
+								var pixel=Vector2((col_idx-3)*3,row*3-6)
+								n.draw_rect(Rect2(pixel,Vector2(3,3)),col.lightened(0.22) if row<2 else col.darkened(row*0.08))
+					n.draw_set_transform(Vector2.ZERO)
 					if hover and hover.get_parent()==e:
 						var title=["Мозг","Лёгкие","Сердце","Печень"][i]
 						n.draw_string(ThemeDB.fallback_font,center+Vector2(44,5),title+(" ×" if e.organs[i]<=0 else ""),HORIZONTAL_ALIGNMENT_LEFT,-1,15,Color.WHITE)
