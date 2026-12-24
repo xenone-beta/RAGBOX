@@ -260,25 +260,25 @@ const PARTS = [
  [
   -6,
   -1.25,
-  5.6,
+  4.6,
   13
  ],
  [
   -6,
   10.25,
-  5.6,
+  4.6,
   13
  ],
  [
   6,
   -1.25,
-  5.6,
+  4.6,
   13
  ],
  [
   6,
   10.25,
-  5.6,
+  4.6,
   13
  ],
  [
@@ -392,3 +392,11 @@ const ORDER = [
  4,
  5
 ]
+
+# Local offsets are in world pixels relative to the centre of each sprite.
+const ARMS = {
+ "pistol": { "handle":Vector2(-19,9), "bore":-13.5, "kick":42, "rise":2.2, "power":57, "push":230, "delay":0.19, "through":0.46 },
+ "rifle": { "handle":Vector2(-24,10), "bore":-6.0, "kick":53, "rise":1.4, "power":47, "push":310, "delay":0.106, "through":0.75 },
+ "shotgun": { "handle":Vector2(-30,0), "bore":-10.5, "kick":112, "rise":4.3, "power":24, "push":94, "delay":0.58, "through":0.0 },
+ "blade": { "handle":Vector2(-36,1), "bore":0.0, "kick":12, "rise":0.4, "power":96, "push":140, "delay":0.27, "through":0.0 }
+}

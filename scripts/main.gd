@@ -185,7 +185,7 @@ func main_menu():
 		button(hud,168,y+4,386,h-8,r[0],r[1],r[2],big,"",32 if big else 25)
 		y+=h+17
 	text(hud,"RAGBOX",27,755,100,30,17,LIME)
-	text(hud,"/    0.1.3  ALPHA",119,755,260,30,16,DIM)
+	text(hud,"/    0.2.0  ALPHA",119,755,260,30,16,DIM)
 	button(hud,1364,737,50,50,"files","","save",false,"Сохранения")
 	if world: button(hud,1148,737,202,50,"resume","Продолжить","",true)
 

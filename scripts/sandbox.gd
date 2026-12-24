@@ -6,6 +6,10 @@ signal sound(key:String)
 signal notify(text:String)
 var things:Array = []
 var traces := []
+var cases := []
+var drops := []
+var pools := []
+var flashes := []
 var ties:Array = []
 var fx:Array = []
 var history:Array = []
@@ -122,6 +126,10 @@ func clear_scene():
 	cancel()
 	for e in things.duplicate(): remove_entity(e)
 	traces.clear()
+	cases.clear()
+	drops.clear()
+	pools.clear()
+	flashes.clear()
 	fx.clear()
 	shake = 0
 	refresh()
@@ -231,11 +239,11 @@ func interact(e,what):
 			if e.live and grip_for(e):
 				var gun = grip_for(e)[3].get_parent()
 				gun.burst = 3 if gun.id=="rifle" else 1
-				gun.cooldown = 0
+				gun.cooldown = maxf(0,gun.cooldown)
 			elif e.live: e.relaxed = not e.relaxed
 			elif e.id in C.WEAPONS:
 				e.burst = 3 if e.id=="rifle" else 1
-				e.cooldown = 0
+				e.cooldown = maxf(0,e.cooldown)
 			elif e.id in ["tnt","mine"]: e.fuse = 0
 			elif e.id=="gun":
 				var start = b.to_global(Vector2(86,-9))
@@ -261,8 +269,9 @@ func tie(kind,a,pa,b,pb,rest=-1.0):
 		for limb in a.get_parent().bodies:
 			limb.add_collision_exception_with(b)
 			b.add_collision_exception_with(limb)
+		a.get_parent().held_rid=b.get_rid()
 		b.set_meta("full_mass",b.mass)
-		b.mass=0.36
+		b.mass=0.12
 		b.z_index=12
 	if kind in ["weld","grip"]:
 		joint = PinJoint2D.new()
@@ -284,13 +293,29 @@ func tension(dt):
 	for l in ties.duplicate():
 		if l[0]=="grip":
 			var actor=l[1].get_parent()
-			if actor.hp<=0 or actor.detached(5):
+			if actor.hp<=0 or actor.detached(l[1].index):
 				release_link(l)
-			elif not actor.relaxed and not grab:
-				for idx in [4,5]:
+			elif not actor.relaxed and actor.stun<=0 and not actor.fixed and (not grab or grab.get_parent()!=actor and grab!=l[3]):
+				var gun=l[3]
+				var weapon=gun.get_parent()
+				var long_arm=weapon.id in ["rifle","shotgun"]
+				var goals=[0.19,-0.05,-1.15,-1.75]
+				if long_arm and l[1].index==3:
+					goals=[-0.98,-2.10,-0.15,-1.2]
+					# Two-segment inverse kinematics. Avoid an overconstrained pin loop.
+					var shoulder=actor.main().to_global(Vector2(18,-21))
+					var delta=gun.to_global(l[4]+Vector2(51,-5))-shoulder
+					var reach=clampf(delta.length(),5,65.9)
+					var theta=delta.angle()-PI/2
+					goals[2]=theta-0.22+acos(clampf((reach*reach+198)/(69*reach),-1,1))
+					goals[3]=theta-0.09-acos(clampf((reach*reach-198)/(63*reach),-1,1))
+				for idx in [2,3,4,5]:
+					if actor.detached(idx) or idx in actor.fractures: continue
 					var arm=actor.bodies[idx]
-					arm.angular_velocity=clampf(angle_difference(arm.rotation,-1.45)*18,-9,9)
-				l[3].angular_velocity=clampf(angle_difference(l[3].rotation,0)*20,-10,10)
+					var target=clampf(angle_difference(arm.rotation,goals[idx-2])*36,-10,10)
+					arm.angular_velocity=lerpf(arm.angular_velocity,target,0.65)
+				var aim=clampf(angle_difference(gun.rotation,-weapon.recoil*0.044)*36,-10,10)
+				gun.angular_velocity=lerpf(gun.angular_velocity,aim,0.65)
 			continue
 		if l[0]=="weld": continue
 		var a = l[1]
@@ -329,13 +354,14 @@ func snapshot():
 	var links = []
 	for e in things: objects.append(e.serialize())
 	for l in ties: links.append([l[0],ref_body(l[1]),l[2],ref_body(l[3]),l[4],l[5]])
-	return {"format":1,"level":level,"pos":$Camera.position,"zoom":$Camera.zoom,"objects":objects,"links":links,"clock":clock}
+	return {"format":1,"level":level,"pos":$Camera.position,"zoom":$Camera.zoom,"objects":objects,"links":links,"clock":clock,"pools":pools.duplicate(true)}
 
 func restore(data):
 	clear_scene()
 	$Camera.position = data.pos
 	$Camera.zoom = data.zoom
 	clock = data.clock
+	pools=data.get("pools",[]).duplicate(true)
 	for state in data.objects:
 		var e = spawn(state[0],state[8][1 if state[0] in C.VEG else 0][0].origin)
 		e.restore(state)
@@ -371,7 +397,9 @@ func explode(p):
 		if e.live and near<405:
 			for limb in e.bodies:
 				var damage = 160.0-limb.position.distance_to(p)*0.6
-				if damage>0: e.injury(limb,damage,p)
+				if damage>0:
+					e.injury(limb,damage,p)
+					blood(limb.position,p.direction_to(limb.position),4,340)
 			e.stun = 3
 			spray(e.main().position,Color("f59540"),16,345)
 
@@ -393,11 +421,17 @@ func machinery(e):
 
 func simulate(e,dt):
 	e.age += dt
+	e.recoil=move_toward(e.recoil,0,dt*13)
+	if e.bleeding>0:
+		e.bleeding=maxf(0,e.bleeding-dt)
+		if settings.fx and not e.marks.is_empty() and randf()<dt*6:
+			var idx=e.marks.keys().pick_random()
+			blood(e.bodies[idx].to_global(e.marks[idx].back()[0]),Vector2.DOWN,1,65)
 	e.cooldown -= dt
 	if e.burst>0 and e.cooldown<=0:
 		fire(e)
 		e.burst-=1
-		e.cooldown=0.105
+		e.cooldown=C.ARMS[e.id].delay
 	if e.live:
 		var head = e.bodies[0].position
 		e.breathe(dt,lake and absf(head.x)<690 and head.y>73)
@@ -436,8 +470,8 @@ func simulate(e,dt):
 		elif e.live and hit_speed>830 and e.hurt_delay<=0:
 			e.hurt_delay = 0.55
 			e.stun = 1.5
-			e.injury(b,minf(120,(hit_speed-700)*0.055),b.position)
-			spray(b.position,Color("ffa537"),9,230)
+			e.injury(b,minf(120,(hit_speed-700)*0.055),b.impact_point)
+			blood(b.impact_point,Vector2.UP,5,157)
 		if hit_speed>350 and clock-last_thud>0.11:
 			last_thud = clock
 			sound.emit("hit")
@@ -454,6 +488,7 @@ func simulate(e,dt):
 
 func _physics_process(dt):
 	clock += dt
+	advance_debris(dt)
 	for t in traces.duplicate():
 		t[2]-=dt
 		if t[2]<=0: traces.erase(t)
@@ -500,6 +535,9 @@ func draw_front():
 	var hover = hit(cursor) if over else null
 	for e in things:
 		var b = e.main()
+		for stain in e.stains:
+			var pt=e.bodies[stain[0]].to_global(stain[1])
+			n.draw_rect(Rect2(pt-Vector2.ONE*2,Vector2.ONE*stain[2]),Color("861e2a"))
 		if e.fixed:
 			n.draw_rect(Rect2(b.position-Vector2(6,6),Vector2(12,12)),Color("123745"))
 			n.draw_rect(Rect2(b.position-Vector2(3,3),Vector2(6,6)),Color("75faff"))
@@ -517,15 +555,31 @@ func draw_front():
 				n.draw_rect(Rect2(-6,11,20,4),Color("485359"))
 				n.draw_rect(Rect2(10,12,4,3),Color("c4d5cb"))
 			n.draw_set_transform(Vector2.ZERO)
-			for idx in e.wounds:
-				var limb=e.bodies[idx]
-				n.draw_set_transform(limb.position,limb.rotation)
-				for k in range(mini(12,2+int(e.wounds[idx]/8))):
-					var pt=Vector2(sin(k*17+idx)*limb.size_px.x*0.27,cos(k*3.4)*limb.size_px.y*0.33)
-					n.draw_rect(Rect2(pt.round(),Vector2(5,5)),Color("983b31") if k%2 else Color("54272a"))
+			for joint in C.JOINTS:
+				if joint[1] not in e.broken: continue
+				for side in [0,1]:
+					var idx=joint[side]
+					var limb=e.bodies[idx]
+					var anchor=(Vector2(joint[2],joint[3])-Vector2(C.PARTS[idx][0],C.PARTS[idx][1]))*3
+					n.draw_set_transform(limb.to_global(anchor),limb.rotation)
+					n.draw_rect(Rect2(-7,-4,14,9),Color("621829"))
+					n.draw_rect(Rect2(-5,-3,10,5),Color("c63834"))
+					n.draw_rect(Rect2(-2,-3,4,7),Color("f9dcb6"))
 				n.draw_set_transform(Vector2.ZERO)
 			if settings.anatomy:
+				for idx in range(1,10):
+					var limb=e.bodies[idx]
+					n.draw_set_transform(limb.position,limb.rotation)
+					var size=limb.size_px.y*0.4
+					var split=idx in e.fractures
+					for side in [-1,1]:
+						n.draw_line(Vector2(0,size*side),Vector2(4*side if split else 0,0),Color("eddcc0"),4)
+						n.draw_circle(Vector2(0,size*side),3.7,Color("fff1ce"))
+					if split: n.draw_rect(Rect2(-4,-2,8,4),Color("a41733"))
+				n.draw_set_transform(Vector2.ZERO)
+			if settings.anatomy or not e.wounds.is_empty():
 				for i in 4:
+					if not settings.anatomy and e.organs[i]>30: continue
 					var part=e.bodies[0 if i==0 else 1]
 					var center=part.to_global(Vector2(0,[0,-17,0,18][i]))
 					var col=Color(["e4a8c9","ec8d92","e12d42","a66046"][i]) if e.organs[i]>0 else Color("42333a")
@@ -537,7 +591,7 @@ func draw_front():
 								var pixel=Vector2((col_idx-3)*3,row*3-6)
 								n.draw_rect(Rect2(pixel,Vector2(3,3)),col.lightened(0.22) if row<2 else col.darkened(row*0.08))
 					n.draw_set_transform(Vector2.ZERO)
-					if hover and hover.get_parent()==e:
+					if settings.anatomy and hover and hover.get_parent()==e:
 						var title=["Мозг","Лёгкие","Сердце","Печень"][i]
 						n.draw_string(ThemeDB.fallback_font,center+Vector2(44,5),title+(" ×" if e.organs[i]<=0 else ""),HORIZONTAL_ALIGNMENT_LEFT,-1,15,Color.WHITE)
 			if e.hp<=0:
@@ -546,14 +600,26 @@ func draw_front():
 				n.draw_line(Vector2(9,-9),Vector2(23,6),Color.BLACK,4)
 				n.draw_line(Vector2(9,6),Vector2(23,-9),Color.BLACK,4)
 				n.draw_set_transform(Vector2.ZERO)
-	for t in traces: n.draw_line(t[0],t[1],Color("ffe590"),2)
+	for t in traces:
+		var tip=t[0].lerp(t[1],clampf(1.0-t[2]/0.065,0,1))
+		n.draw_line(tip.move_toward(t[0],74),tip,Color("fff1ba"),1.6)
+	render_debris(n)
 
 	if hover and not grab:
 		n.draw_set_transform(hover.position,hover.rotation)
 		n.draw_rect(Rect2(-hover.size_px/2,hover.size_px),Color("ff6953") if tool=="delete" else Color("daff92bb"),false,2)
 		n.draw_set_transform(Vector2.ZERO)
 	for l in ties:
-		if l[0]=="grip": continue
+		if l[0]=="grip":
+			var actor=l[1].get_parent()
+			for idx in [3,5]:
+				if idx!=l[1].index and (l[1].index!=3 or actor.detached(idx)): continue
+				var arm=actor.bodies[idx]
+				n.draw_set_transform(arm.to_global(Vector2(0,14)),arm.rotation)
+				n.draw_rect(Rect2(-7,-5,14,11),Color("25222a"))
+				n.draw_rect(Rect2(-5,-5,10,9),Color({"carrot":"ed8830","cuke":"76bb46","corn":"ffcb52","radish":"ea4740","beet":"d94e76","eggplant":"945caf"}[actor.id]))
+			n.draw_set_transform(Vector2.ZERO)
+			continue
 		var a = l[1].to_global(l[2])
 		var b = l[3].to_global(l[4]) if l[3] else l[4]
 		n.draw_line(a,b,Color("142235"),7)
@@ -590,30 +656,131 @@ func draw_front():
 
 func fire(e):
 	var b=e.main()
+	var spec=C.ARMS[e.id]
 	var stab=e.id=="blade"
-	var origin=b.position
-	var pellets=6 if e.id=="shotgun" else 1
+	var pellets=7 if e.id=="shotgun" else 1
+	var muzzle=b.to_global(Vector2(b.size_px.x/2,spec.bore))
+	var grip=grip_for(e)
+	var ignored=e.own.duplicate()
+	if grip: ignored.append_array(grip[1].get_parent().own)
 	for j in pellets:
-		var axis=Vector2.RIGHT.rotated(b.rotation+(randf_range(-0.15,0.15) if pellets>1 else 0.0))
+		var spread=(j-3)*0.041+randf_range(-0.013,0.013) if pellets>1 else 0.0
+		var axis=Vector2.RIGHT.rotated(b.rotation+spread)
+		var origin=b.to_global(Vector2(0,spec.bore))
 		var end=origin+axis*(103 if stab else 3500)
-		var excluded=e.own.duplicate()
-		var grip=grip_for(e)
-		if grip: excluded.append_array(grip[1].get_parent().own)
-		var ray=PhysicsRayQueryParameters2D.create(origin,end,3,excluded)
-		var contact=get_world_2d().direct_space_state.intersect_ray(ray)
-		if contact:
-			end=contact.position
+		var excluded=ignored.duplicate()
+		var power=float(spec.power)
+		for step in 2:
+			var ray=PhysicsRayQueryParameters2D.create(origin,end,3,excluded)
+			var contact=get_world_2d().direct_space_state.intersect_ray(ray)
+			if not contact: break
 			var target=contact.collider
-			if target is RigidBody2D:
-				var victim=target.get_parent()
-				target.apply_impulse(axis*(115 if pellets>1 else 380),end-target.position)
-				if victim.live:
-					victim.injury(target,{"blade":96,"shotgun":28,"rifle":44,"pistol":63}[e.id],end)
-					spray(end,Color("b33931"),9,220)
-				elif victim.id in ["glass","mine","tnt","crate","rocket"]: victim.fuse=0
-		if not stab: traces.append([origin+axis*b.size_px.x/2,end,0.07])
-	b.apply_central_impulse(Vector2.LEFT.rotated(b.rotation)*90)
+			var point=contact.position
+			if not target is RigidBody2D:
+				end=point
+				break
+			var victim=target.get_parent()
+			if not target.freeze: target.apply_impulse(axis*spec.push*power/spec.power,point-target.position)
+			if victim.live:
+				victim.injury(target,power,point)
+				blood(point,-axis,4,125)
+				if spec.through>0 and step==0:
+					# Reverse ray against just this oriented box to locate the exit.
+					var p=target.to_local(point)
+					var v=axis.rotated(-target.rotation)
+					var extent=target.size_px*0.5
+					var dist=INF
+					for i in 2:
+						if absf(v[i])>0.0001:
+							dist=minf(dist,(signf(v[i])*extent[i]-p[i])/v[i])
+					if dist>0 and dist<100:
+						var exit_point=point+axis*dist
+						victim.scar(target,exit_point,power*1.14)
+						blood(exit_point,axis,9,355)
+						excluded.append(target.get_rid())
+						origin=exit_point+axis*0.01
+						power*=spec.through
+						continue
+			elif victim.id in ["glass","mine","tnt","crate","rocket"]: victim.fuse=0
+			else: spray(point,Color("ffc781"),4,122)
+			end=point
+			break
+		if not stab: traces.append([muzzle,end,0.065])
+	if not stab and settings.fx:
+		flashes.append([muzzle,b.rotation,0.06,1.55 if pellets>1 else 1.0])
+		if cases.size()>=48: cases.pop_front()
+		cases.append([b.to_global(Vector2(-6,spec.bore)),Vector2(-115,-215).rotated(b.rotation+randf_range(-0.2,0.2)),1.6,0.0,pellets>1])
+	if not b.freeze:
+		b.apply_central_impulse(Vector2.LEFT.rotated(b.rotation)*spec.kick*(0.5 if grip else 1.0))
+		b.angular_velocity-=spec.rise
+	e.recoil=spec.rise
 	sound.emit("hit" if stab else "boom")
+
+func blood(point,axis,amount,speed):
+	if not settings.fx: return
+	for j in amount:
+		if drops.size()>=160: break
+		var velocity=axis.rotated(randf_range(-0.65,0.65))*speed*randf_range(0.35,1.2)
+		drops.append([point,velocity,1.35,randf_range(1.7,4.0)])
+
+func advance_debris(dt):
+	for f in flashes.duplicate():
+		f[2]-=dt
+		if f[2]<=0: flashes.erase(f)
+	for group in [cases,drops]:
+		for i in range(group.size()-1,-1,-1):
+			var d=group[i]
+			d[2]-=dt
+			if d[2]<=0 or (lake and absf(d[0].x)<690 and d[0].y>66):
+				group.remove_at(i)
+				continue
+			d[1].y+=dt*settings.gravity*72
+			var next=d[0]+d[1]*dt
+			var shell=d.size()==5
+			if shell: d[3]+=dt*15
+			var ray=PhysicsRayQueryParameters2D.create(d[0],next,2 if shell else 3)
+			var contact=get_world_2d().direct_space_state.intersect_ray(ray)
+			if not contact:
+				d[0]=next
+				continue
+			if shell:
+				d[0]=contact.position+contact.normal*2
+				d[1]=d[1].bounce(contact.normal)*0.39
+				if d[1].length()<32: group.remove_at(i)
+				continue
+			var body=contact.collider
+			if body is RigidBody2D:
+				var spots=body.get_parent().stains
+				if spots.size()>=24: spots.pop_front()
+				spots.append([body.index,body.to_local(contact.position),d[3]])
+			else:
+				var merged=false
+				for pool in pools:
+					if pool[0].distance_to(contact.position)<13:
+						pool[1]=minf(43,pool[1]+d[3])
+						merged=true
+						break
+				if not merged:
+					if pools.size()>=180: pools.pop_front()
+					pools.append([contact.position,d[3]*1.6])
+			group.remove_at(i)
+
+func render_debris(n):
+	for p in pools:
+		n.draw_rect(Rect2(p[0]-Vector2(p[1],2),Vector2(p[1]*2,4)),Color("671527"))
+		n.draw_rect(Rect2(p[0]-Vector2(p[1]*0.55,3),Vector2(p[1],2)),Color("c83636"))
+	for d in drops:
+		n.draw_line(d[0],d[0]-(d[1]*0.024).limit_length(11),Color("ad2430"),d[3])
+	for c in cases:
+		n.draw_set_transform(c[0],c[3])
+		n.draw_rect(Rect2(-4,-2,8,4),Color("c94728") if c[4] else Color("daa449"))
+		n.draw_rect(Rect2(-4,-2,2,4),Color("fff0a1"))
+	for f in flashes:
+		n.draw_set_transform(f[0],f[1],Vector2.ONE*f[3])
+		n.draw_texture_rect(images.glow,Rect2(-48,-64,128,128),false,Color("ffab40ac"))
+		n.draw_colored_polygon(PackedVector2Array([Vector2.ZERO,Vector2(22,-12),Vector2(16,-4),Vector2(40,0),Vector2(16,4),Vector2(22,12)]),Color("ffb73b"))
+		n.draw_rect(Rect2(0,-3,21,6),Color("fffade"))
+	n.draw_set_transform(Vector2.ZERO)
 
 # A grip is a saved link between a forearm and the handle of a weapon.
 func grip_for(e):
@@ -644,10 +811,10 @@ func equip(e):
 	if not weapon or not actor:
 		notify.emit("Поднеси оружие ближе к руке")
 		return
-	var arm = actor.bodies[5]
+	var arm = actor.bodies[3 if weapon.id in ["rifle","shotgun"] and not actor.detached(3) else 5]
 	var gun_body = weapon.main()
 	weapon.lock(false)
-	var handle = Vector2(-gun_body.size_px.x*0.29,gun_body.size_px.y*0.22)
+	var handle = C.ARMS[weapon.id].handle
 	gun_body.rotation = actor.main().rotation
 	gun_body.position = arm.to_global(Vector2(0,14))-handle.rotated(gun_body.rotation)
 	tie("grip",arm,Vector2(0,14),gun_body,handle)
@@ -655,6 +822,7 @@ func equip(e):
 
 func release_link(link):
 	if link[0]=="grip":
+		link[1].get_parent().held_rid=RID()
 		for limb in link[1].get_parent().bodies:
 			limb.remove_collision_exception_with(link[3])
 			link[3].remove_collision_exception_with(limb)
