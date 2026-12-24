@@ -1,0 +1,93 @@
+name: RAGBOX Windows
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ragbox-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Locate project or unpack the source ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! -f project.godot && -f RAGBOX-Godot-0.1.1.zip ]]; then
+            unzip -qn RAGBOX-Godot-0.1.1.zip
+          fi
+          test -f project.godot
+          test -f tests/smoke.gd
+
+      - name: Install Godot 4.8 and Windows export template
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          base="https://github.com/godotengine/godot-builds/releases/download/4.8-stable"
+          for file in Godot_v4.8-stable_linux.x86_64.zip Godot_v4.8-stable_export_templates.tpz; do
+            curl -fsSL --retry 4 --retry-all-errors "$base/$file" -o "$file"
+          done
+          sha512sum -c <<'CHECKSUM'
+          3b56f9fe8f0ea24c9af9ed820d6f7897664aef4aa0fba5fa8cfc2ed6022782bba1a7a1ca69b940e680b0e942b3e154c651db1609c9eb9c96f31f2fad8352193b  Godot_v4.8-stable_linux.x86_64.zip
+          1a9f118018565249d83751c9278940b08c1c00bf5c02951a55741a122cefed497fe7178832ec3818b3887f7adab03b0e4f07b0526080325292d2a08679f7e307  Godot_v4.8-stable_export_templates.tpz
+          CHECKSUM
+          unzip -qo Godot_v4.8-stable_linux.x86_64.zip
+          mv Godot_v4.8-stable_linux.x86_64 godot
+          chmod +x godot
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+          dest="$HOME/.local/share/godot/export_templates/4.8.stable"
+          mkdir -p "$dest"
+          unzip -qjo Godot_v4.8-stable_export_templates.tpz templates/windows_release_x86_64.exe templates/version.txt -d "$dest"
+
+      - name: Import assets, test the sandbox and export
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/release"
+          godot --headless --import 2>&1 | tee "$RUNNER_TEMP/import.log"
+          timeout 100 godot --headless --fixed-fps 100 --script res://tests/smoke.gd 2>&1 | tee "$RUNNER_TEMP/checks.log"
+          godot --headless --export-release "Windows Desktop" "$RUNNER_TEMP/release/RAGBOX.exe" 2>&1 | tee "$RUNNER_TEMP/export.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP"/{import,checks,export}.log; then
+            exit 1
+          fi
+          test -s "$RUNNER_TEMP/release/RAGBOX.exe"
+          cp GODOT-LICENSE.txt GODOT-THIRDPARTY.txt art/ui/OFL.txt PLAY.txt "$RUNNER_TEMP/release/"
+
+      - name: Publish Windows game
+        uses: actions/upload-artifact@v7
+        with:
+          name: RAGBOX-Windows-x64
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+          retention-days: 30
+
+  windows-check:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: RAGBOX-Windows-x64
+      - name: Start RAGBOX.exe on Windows
+        shell: pwsh
+        run: |
+          $process = Start-Process -FilePath '.\RAGBOX.exe' -ArgumentList '--headless','--quit-after','15','--log-file','startup.log' -PassThru
+          if (-not $process.WaitForExit(60000)) {
+            $process.Kill()
+            throw "Launch timed out"
+          }
+          if ($process.ExitCode -ne 0) { throw "Game exited with code $($process.ExitCode)" }
+          $log = Get-Content -LiteralPath 'startup.log' -Raw
+          Write-Host $log
+          if ($log -match 'SCRIPT ERROR:|ERROR:') { throw 'Godot reported errors while loading the game' }
