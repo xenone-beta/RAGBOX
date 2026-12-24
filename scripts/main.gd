@@ -9,7 +9,7 @@ const LIME = Color("b0f344")
 const WHITE = Color("f1f6fc")
 const DIM = Color("a6b8cb")
 const LEVELS = ["Бесконечная","Озеро"]
-const DEFAULTS = {"volume":48,"gravity":16,"night":false,"fx":true,"shake":true,"anatomy":false,"grid":false,"snap":false,"fps":false,"hints":true}
+const DEFAULTS = {"volume":48,"gravity":16,"night":false,"fx":true,"shake":true,"anatomy":false,"grid":false,"snap":false,"fps":false,"hints":true,"studio":true}
 const HELP = [
 	["ЛКМ на пустом месте","Поставить выбранный объект"],
 	["ЛКМ на объекте","Перетащить или применить инструмент"],
@@ -30,6 +30,7 @@ var playing := false
 var modal := ""
 var paused := false
 var speed := 1.0
+var palette_drag = ""
 var catalog_open := true
 var category := 0
 var settings:Dictionary = DEFAULTS.duplicate()
@@ -180,7 +181,7 @@ func main_menu():
 		button(hud,168,y+4,386,h-8,r[0],r[1],r[2],big,"",32 if big else 25)
 		y+=h+17
 	text(hud,"RAGBOX",27,755,100,30,17,LIME)
-	text(hud,"/    0.1.1  ALPHA",119,755,260,30,16,DIM)
+	text(hud,"/    0.1.2  ALPHA",119,755,260,30,16,DIM)
 	button(hud,1364,737,50,50,"files","","save",false,"Сохранения")
 	if world: button(hud,1148,737,202,50,"resume","Продолжить","",true)
 
@@ -226,14 +227,14 @@ func help():
 		text(d,HELP[i][0],32,84+i*45,350,43,18,LIME)
 		text(d,HELP[i][1],370,84+i*45,523,43,18,WHITE,HORIZONTAL_ALIGNMENT_RIGHT)
 		box(d,32,127+i*45,865,1,NORMAL,0)
-	text(d,"Чтобы соединить предметы, протяни линию между ними инструментом связи.\nКонец верёвки или пружины можно закрепить в воздухе.\nКнопка F переключает режим персонажа и запускает механизмы.",32,590,855,90,17,DIM)
+	text(d,"Shift + ЛКМ — выделить рамкой. Ctrl + D — копировать группу со связями.\nG — взять ближайшее оружие или бросить. F — применить оружие.\nТяни верёвку или пружину от предмета ко второму предмету или в воздух.",32,590,855,90,17,DIM)
 
 func options():
 	var d = dialog("settings","НАСТРОЙКИ",636,716)
-	var rows = ["Звук","Гравитация","Ночное освещение","Частицы","Тряска камеры","Анатомия · V","Показать сетку","Привязка к сетке","Счётчик FPS","Подсказки"]
+	var rows = ["Звук","Гравитация","Ночное освещение","Частицы","Тряска камеры","Анатомия · V","Показать сетку","Привязка к сетке","Счётчик FPS","Подсказки","Светлая лаборатория"]
 	for i in rows.size():
 		var key = DEFAULTS.keys()[i]
-		var y = 84+i*51
+		var y = 83+i*48
 		text(d,rows[i],32,y,280,43,18)
 		box(d,32,y+46,572,1,NORMAL,0)
 		if i<2:
@@ -343,7 +344,7 @@ func draw_hud():
 	stats = text(status,"",150,0,209,45,15)
 	if catalog_open:
 		var group = C.CATEGORIES[category]
-		var inv = box(hud,19,99,234,105+ceili(group.size()*0.5)*94)
+		var inv = box(hud,17,99,234,99+ceili(group.size()*0.5)*81,Color("1a2330ec"),2)
 		for i in 4:
 			button(inv,9+i*55,9,51,48,"cat"+str(i),"",["people","box","bolt","burst"][i],category==i,["Овощи","Предметы","Механизмы","Оружие"][i])
 		text(inv,["ОВОЩИ","ПРЕДМЕТЫ","МЕХАНИЗМЫ","ОРУЖИЕ"][category],12,60,182,32,16,DIM)
@@ -351,18 +352,24 @@ func draw_hud():
 		for i in group.size():
 			var key = group[i]
 			var sel = world.tool=="spawn" and world.item==key
-			var b = button(inv,9+(i%2)*111,95+floori(i/2.0)*94,105,88,"item-"+key,"","",sel)
+			var b = button(inv,9+(i%2)*111,92+floori(i/2.0)*81,105,76,"item-"+key,"","",sel)
 			var tex = world.cache[key] if category!=0 else load("res://art/actors/"+key+"_0.png")
-			picture(b,tex,11,4,83,56)
-			text(b,C.NAMES[key],0,58,105,24,14,DARK if sel else WHITE,HORIZONTAL_ALIGNMENT_CENTER)
+			b.button_down.connect(begin_place.bind(key))
+			picture(b,tex,12,4,81,46)
+			text(b,C.NAMES[key],0,49,105,24,14,DARK if sel else WHITE,HORIZONTAL_ALIGNMENT_CENTER)
 	if settings.hints:
-		var tips = {"hand":"ЛКМ — перетащить   /   ПКМ — действия","rope":"Протяни верёвку от предмета","spring":"Протяни пружину от предмета","weld":"Протяни сварку между предметами","ice":"ЛКМ — закрепить или отпустить","bolt":"ЛКМ — активировать или отключить","delete":"ЛКМ — удалить объект","burst":"ЛКМ — взрыв в точке курсора","spawn":C.NAMES[world.item]+"   ·   ЛКМ — поставить   /   ПКМ — отмена"}
-		var hint = box(hud,479,667,482,37,Color("101823d9"),0)
+		var tips = {"hand":"Shift + ЛКМ — выделить    /    ПКМ — действия","rope":"Протяни верёвку от предмета","spring":"Протяни пружину от предмета","weld":"Протяни сварку между предметами","ice":"ЛКМ — закрепить или отпустить","bolt":"ЛКМ — активировать или отключить","delete":"ЛКМ — удалить объект","burst":"ЛКМ — взрыв в точке курсора","spawn":C.NAMES[world.item]+"   ·   ЛКМ — поставить   /   ПКМ — отмена"}
+		var hint = box(hud,438,667,564,37,Color("101823d9"),0)
 		hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		text(hint,tips[world.tool],0,0,482,37,16,WHITE,HORIZONTAL_ALIGNMENT_CENTER)
+		var help_line = text(hint,tips[world.tool],0,0,564,37,16,WHITE,HORIZONTAL_ALIGNMENT_CENTER)
+
+		help_line.name="HintText"
+		help_line.set_meta("default",tips[world.tool])
+		hint.name="Hint"
 
 func context(e,pos):
 	world.cancel()
+	if not e in world.selected: world.selected.clear()
 	modal = "context"
 	context_target = e
 	sync_pause()
@@ -374,6 +381,12 @@ func context(e,pos):
 	elif e.id in C.MACHINES: label = "Выключить" if e.active else "Включить"
 	var rows = [["bolt",label+" · F"],["ice","Открепить · X" if e.fixed else "Закрепить · X"],["rotate","Повернуть"],["copy","Копировать"],["unlink","Снять связи"],["delete","Удалить · Del"]]
 	if e.live: rows.insert(4,["heal","Восстановить"])
+	if e.live or e.id in C.WEAPONS:
+		var held = world.grip_for(e)
+		rows.insert(1,["grip","Бросить · G" if held else "Взять в руку · G"])
+		if held: rows[0][1]="Применить оружие · F"
+	if e in world.selected and world.selected.size()>1:
+		rows=[["batch-copy","Копировать группу"],["batch-ice","Фиксация группы"],["batch-delete","Удалить группу"]]
 	var h = 54+rows.size()*44
 	var d = box(dialogs,clampf(pos.x,6,1174),clampf(pos.y,6,804-h),256,h)
 	text(d,C.NAMES[e.id]+(" · "+e.status() if e.live else ""),13,3,226,39,17,LIME)
@@ -400,7 +413,8 @@ func dispatch(act:String):
 	if act.begins_with("do-"):
 		var e = context_target
 		close_dialog()
-		world.interact(e,act.substr(3))
+		if act.begins_with("do-batch-"): world.batch(act.substr(9))
+		else: world.interact(e,act.substr(3))
 		return
 	var i = int(act.right(1)) if act.right(1).is_valid_int() else 0
 	match act:
@@ -504,12 +518,36 @@ func _process(dt):
 	if dir.length_squared()>0:
 		world.shift(dir.normalized()*dt*600/speed/world.get_node("Camera").zoom.x)
 	world.cursor = world.get_global_mouse_position()
+	var hint = hud.get_node_or_null("Hint/HintText")
+	if hint:
+		hint.text = hint.get_meta("default")
+		if not world.selected.is_empty():
+			hint.text = "Выбрано %d   ·   Ctrl+D — копия   ·   X — фиксация   ·   Del"%world.selected.size()
+		elif world.over:
+			var body=world.hit(world.cursor)
+			if body:
+				var entity=body.get_parent()
+				if world.grip_for(entity): hint.text="F — применить оружие   ·   G — бросить"
+				elif entity.id in C.WEAPONS: hint.text="G — в руку   ·   F — применить   ·   Q / E — повернуть"
 	if world.grab: world.drag(world.cursor)
 	if paused: world.refresh()
 
+func begin_place(key):
+	palette_drag=key
+
 func _input(event):
 	if event is InputEventMouseButton and not event.pressed and playing and modal=="":
-		if event.button_index in [MOUSE_BUTTON_LEFT,MOUSE_BUTTON_MIDDLE] and (world.grab or world.pan or world.wire):
+		if palette_drag!="" and event.button_index==MOUSE_BUTTON_LEFT:
+			var key=palette_drag
+			palette_drag=""
+			if event.position.x>260 and event.position.y>88 and event.position.y<705 and event.position.x<1345:
+				world.item=key
+				world.checkpoint()
+				world.spawn(key,world.place(world.get_global_mouse_position()))
+				set_tool("hand")
+				world.refresh()
+				return
+		if event.button_index in [MOUSE_BUTTON_LEFT,MOUSE_BUTTON_MIDDLE] and (world.grab or world.pan or world.wire or world.marquee!=null):
 			world.up(world.get_global_mouse_position())
 	if event is InputEventMouseMotion and playing and modal=="" and world.pan:
 		world.shift(-event.relative/world.get_node("Camera").zoom.x)
@@ -521,12 +559,14 @@ func _input(event):
 		if modal!="": back()
 		elif playing:
 			if not hud.visible: hud.show()
-			elif world.grab or world.wire: set_tool("hand")
+			elif not world.selected.is_empty(): world.selected.clear()
+			elif world.grab or world.wire or world.marquee!=null: set_tool("hand")
 			else: pause_menu()
 		return
 	if not playing or modal!="": return
 	if event.ctrl_pressed:
 		if k==KEY_Z: world.undo()
+		if k==KEY_D: world.batch("copy")
 		if k==KEY_S: save_slot(1)
 		return
 	if k>=KEY_1 and k<=KEY_8: set_tool(C.TOOLS[k-KEY_1][0])
@@ -540,7 +580,10 @@ func _input(event):
 		KEY_SPACE: dispatch("time")
 		KEY_PERIOD: dispatch("step")
 		KEY_T: dispatch("speed0" if speed==1.0 else "speed2")
-		KEY_F,KEY_X,KEY_DELETE,KEY_BACKSPACE,KEY_Q,KEY_E:
+		KEY_G,KEY_F,KEY_X,KEY_DELETE,KEY_BACKSPACE,KEY_Q,KEY_E:
+			if not world.selected.is_empty() and k in [KEY_X,KEY_DELETE,KEY_BACKSPACE]:
+				world.batch("ice" if k==KEY_X else "delete")
+				return
 			var body = world.grab if world.grab else world.hit(world.get_global_mouse_position())
 			if not body: return
 			var e = body.get_parent()
@@ -549,7 +592,7 @@ func _input(event):
 				e.move(Vector2.ZERO,0.16 if k==KEY_E else -0.16)
 			else:
 				world.cancel()
-				world.interact(e,"bolt" if k==KEY_F else ("ice" if k==KEY_X else "delete"))
+				world.interact(e,"grip" if k==KEY_G else ("bolt" if k==KEY_F else ("ice" if k==KEY_X else "delete")))
 
 func _unhandled_input(event):
 	if not playing or not event is InputEventMouseButton or not event.pressed: return
@@ -560,7 +603,11 @@ func _unhandled_input(event):
 	var point = world.get_global_mouse_position()
 	world.cursor = point
 	match event.button_index:
-		MOUSE_BUTTON_LEFT: world.down(point,paused)
+		MOUSE_BUTTON_LEFT:
+			if event.shift_pressed:
+				world.cancel()
+				world.marquee=point
+			else: world.down(point,paused)
 		MOUSE_BUTTON_MIDDLE: world.pan = true
 		MOUSE_BUTTON_RIGHT:
 			var b = world.hit(point)

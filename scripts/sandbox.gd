@@ -9,6 +9,8 @@ var traces := []
 var ties:Array = []
 var fx:Array = []
 var history:Array = []
+var selected = []
+var marquee = null
 var grab = null
 var hold := Vector2.ZERO
 var wire = null
@@ -107,11 +109,13 @@ func remove_entity(e):
 		cancel()
 	untie(e)
 	count -= e.bodies.size()
+	selected.erase(e)
 	things.erase(e)
 	$Props.remove_child(e)
 	e.queue_free()
 
 func clear_scene():
+	selected.clear()
 	cancel()
 	for e in things.duplicate(): remove_entity(e)
 	traces.clear()
@@ -140,11 +144,13 @@ func place(p):
 	return p
 
 func cancel():
+	marquee = null
 	grab = null
 	wire = null
 	pan = false
 
 func down(p,paused):
+	selected.clear()
 	var b = hit(p)
 	if tool=="burst":
 		checkpoint()
@@ -169,9 +175,18 @@ func down(p,paused):
 
 func drag(p):
 	if grab!=null and drag_static:
-		grab.get_parent().move(p-grab.to_global(hold))
+		var diff = p-grab.to_global(hold)
+		var entity = grab.get_parent()
+		entity.move(diff)
+		var link = grip_for(entity)
+		if link:
+			var other = link[3].get_parent() if entity.live else link[1].get_parent()
+			other.move(diff)
 
 func up(p):
+	if marquee!=null:
+		select_rect(marquee,p)
+		return
 	if wire!=null:
 		var b = hit(p)
 		if b!=wire[0]:
@@ -185,6 +200,7 @@ func interact(e,what):
 	checkpoint()
 	var b = e.main()
 	match what:
+		"grip": equip(e)
 		"delete": remove_entity(e)
 		"ice": e.lock(not e.fixed)
 		"heal":
@@ -200,7 +216,11 @@ func interact(e,what):
 		"unlink": untie(e)
 		"rotate": e.move(Vector2.ZERO,PI/4)
 		"bolt":
-			if e.live: e.relaxed = not e.relaxed
+			if e.live and grip_for(e):
+				var gun = grip_for(e)[3].get_parent()
+				gun.burst = 3 if gun.id=="rifle" else 1
+				gun.cooldown = 0
+			elif e.live: e.relaxed = not e.relaxed
 			elif e.id in C.WEAPONS:
 				e.burst = 3 if e.id=="rifle" else 1
 				e.cooldown = 0
@@ -225,10 +245,17 @@ func tie(kind,a,pa,b,pb,rest=-1.0):
 	var finish = b.to_global(pb) if b else pb
 	var length = maxf(4,start.distance_to(finish)) if rest<0 else rest
 	var joint = null
-	if kind=="weld":
+	if kind=="grip":
+		for limb in a.get_parent().bodies:
+			limb.add_collision_exception_with(b)
+			b.add_collision_exception_with(limb)
+		b.set_meta("full_mass",b.mass)
+		b.mass=0.36
+		b.z_index=12
+	if kind in ["weld","grip"]:
 		joint = PinJoint2D.new()
 		joint.position = start if b else finish
-		joint.angular_limit_enabled = true
+		joint.angular_limit_enabled = kind=="weld"
 		joint.angular_limit_lower = -0.001
 		joint.angular_limit_upper = 0.001
 		add_child(joint)
@@ -239,11 +266,20 @@ func tie(kind,a,pa,b,pb,rest=-1.0):
 func untie(entity):
 	for link in ties.duplicate():
 		if link[1].get_parent()==entity or (link[3] and link[3].get_parent()==entity):
-			if link[6]: link[6].free()
-			ties.erase(link)
+			release_link(link)
 
 func tension(dt):
-	for l in ties:
+	for l in ties.duplicate():
+		if l[0]=="grip":
+			var actor=l[1].get_parent()
+			if actor.hp<=0 or actor.detached(5):
+				release_link(l)
+			elif not actor.relaxed:
+				for idx in [4,5]:
+					var arm=actor.bodies[idx]
+					arm.angular_velocity=clampf(angle_difference(arm.rotation,-1.45)*18,-9,9)
+				l[3].angular_velocity=clampf(angle_difference(l[3].rotation,0)*20,-10,10)
+			continue
 		if l[0]=="weld": continue
 		var a = l[1]
 		var b = l[3]
@@ -470,6 +506,7 @@ func draw_front():
 		n.draw_rect(Rect2(-hover.size_px/2,hover.size_px),Color("ff6953") if tool=="delete" else Color("daff92bb"),false,2)
 		n.draw_set_transform(Vector2.ZERO)
 	for l in ties:
+		if l[0]=="grip": continue
 		var a = l[1].to_global(l[2])
 		var b = l[3].to_global(l[4]) if l[3] else l[4]
 		n.draw_line(a,b,Color("142235"),7)
@@ -487,6 +524,15 @@ func draw_front():
 			n.draw_texture_rect(images.flash,Rect2(f[0]-s/2,s),false,Color(1,1,1,minf(1,6*f[3])))
 		else:
 			n.draw_rect(Rect2(f[0],Vector2.ONE*f[4]),Color(f[2],minf(1,4*f[3])))
+	if marquee!=null:
+		var region=Rect2(marquee,cursor-marquee).abs()
+		n.draw_rect(region,Color("acf44a24"))
+		n.draw_rect(region,Color("b1ef67"),false,2)
+	for e in selected:
+		var region=Rect2(e.main().position,Vector2.ZERO)
+		for body in e.bodies:
+			region=region.merge(Rect2(body.position-body.size_px/2,body.size_px))
+		n.draw_rect(region.grow(6),Color("b1ef67"),false,2)
 	if wire: n.draw_line(wire[0].to_global(wire[1]),cursor,Color("b0f344"),2.5)
 	if grab: n.draw_line(grab.to_global(hold),cursor,Color.WHITE,1.5)
 	if over and tool=="spawn" and not grab and not hover:
@@ -503,7 +549,10 @@ func fire(e):
 	for j in pellets:
 		var axis=Vector2.RIGHT.rotated(b.rotation+(randf_range(-0.15,0.15) if pellets>1 else 0.0))
 		var end=origin+axis*(103 if stab else 3500)
-		var ray=PhysicsRayQueryParameters2D.create(origin,end,3,e.own)
+		var excluded=e.own.duplicate()
+		var grip=grip_for(e)
+		if grip: excluded.append_array(grip[1].get_parent().own)
+		var ray=PhysicsRayQueryParameters2D.create(origin,end,3,excluded)
 		var contact=get_world_2d().direct_space_state.intersect_ray(ray)
 		if contact:
 			end=contact.position
@@ -518,3 +567,100 @@ func fire(e):
 		if not stab: traces.append([origin+axis*b.size_px.x/2,end,0.07])
 	b.apply_central_impulse(Vector2.LEFT.rotated(b.rotation)*90)
 	sound.emit("hit" if stab else "boom")
+
+# A grip is a saved link between a forearm and the handle of a weapon.
+func grip_for(e):
+	for link in ties:
+		if link[0]=="grip" and (link[1].get_parent()==e or link[3].get_parent()==e):
+			return link
+	return null
+
+func equip(e):
+	var current = grip_for(e)
+	if current:
+		release_link(current)
+		return
+	var actor = e if e.live else null
+	var weapon = e if e.id in C.WEAPONS else null
+	if not actor and not weapon: return
+	var best = 290.0
+	for candidate in things:
+		if candidate==e or grip_for(candidate): continue
+		var person = e if e.live else candidate
+		var gun = candidate if e.live else e
+		if not person.live or person.hp<=0 or person.detached(5) or gun.id not in C.WEAPONS: continue
+		var distance = person.bodies[5].position.distance_to(gun.main().position)
+		if distance<best:
+			best = distance
+			actor = person
+			weapon = gun
+	if not weapon or not actor:
+		notify.emit("Поднеси оружие ближе к руке")
+		return
+	var arm = actor.bodies[5]
+	var gun_body = weapon.main()
+	weapon.lock(false)
+	var handle = Vector2(-gun_body.size_px.x*0.29,gun_body.size_px.y*0.22)
+	gun_body.rotation = actor.main().rotation
+	gun_body.position = arm.to_global(Vector2(0,14))-handle.rotated(gun_body.rotation)
+	tie("grip",arm,Vector2(0,14),gun_body,handle)
+	notify.emit("F — применить оружие   ·   G — бросить")
+
+func release_link(link):
+	if link[0]=="grip":
+		for limb in link[1].get_parent().bodies:
+			limb.remove_collision_exception_with(link[3])
+			link[3].remove_collision_exception_with(limb)
+		link[3].mass = link[3].get_meta("full_mass",link[3].mass)
+		link[3].z_index = 0
+	if link[6]: link[6].free()
+	ties.erase(link)
+
+func select_rect(a,b):
+	selected.clear()
+	var area = Rect2(a,b-a).abs()
+	for e in things:
+		for body in e.bodies:
+			if area.has_point(body.position):
+				selected.append(e)
+				break
+	marquee = null
+	refresh()
+
+func batch(action):
+	if selected.is_empty(): return
+	checkpoint()
+	var group = selected.duplicate()
+	match action:
+		"ice":
+			var freeze = not group.all(func(e): return e.fixed)
+			for e in group: e.lock(freeze)
+		"delete":
+			for e in group: remove_entity(e)
+		"copy":
+			var needed = 0
+			var left = INF
+			var right = -INF
+			for e in group:
+				needed += e.bodies.size()
+				for b in e.bodies:
+					left = minf(left,b.position.x-b.size_px.x/2)
+					right = maxf(right,b.position.x+b.size_px.x/2)
+			if count+needed>MAX_BODIES:
+				notify.emit("Слишком много объектов")
+				return
+			var delta = Vector2(right-left+32,0)
+			var clones = {}
+			for e in group:
+				var dupe = spawn(e.id,e.main().position+delta)
+				dupe.restore(e.serialize())
+				dupe.move(delta)
+				clones[e]=dupe
+			for link in ties.duplicate():
+				var a = link[1]
+				var b = link[3]
+				if not clones.has(a.get_parent()) or (b and not clones.has(b.get_parent())): continue
+				var nb = clones[b.get_parent()].bodies[b.index] if b else null
+				tie(link[0],clones[a.get_parent()].bodies[a.index],link[2],nb,link[4] if b else link[4]+delta,link[5])
+			selected=clones.values()
+	refresh()

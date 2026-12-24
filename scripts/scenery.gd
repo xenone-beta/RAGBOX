@@ -29,7 +29,26 @@ func _draw():
 	draw_set_transform(Vector2.ZERO,0,Vector2.ONE*3)
 	var area = Rect2(a,b-a)
 	draw_rect(area,Color("111a27"))
-	if not lake:
+	if not lake and settings.get("studio",true):
+		var mid = Color("41464a") if night else Color("abaeaa")
+		var seam = Color("363b3e") if night else Color("939995")
+		draw_rect(area,mid)
+		for i in range(floori(a.x/48),ceili(b.x/48)):
+			var x=i*48
+			draw_line(Vector2(x,a.y),Vector2(x,b.y),seam,0.8)
+			for j in range(floori(a.y/48),ceili(b.y/48)):
+				draw_rect(Rect2(x-1,j*48-1,2,2),seam.darkened(0.13))
+		for j in range(floori(a.y/48),ceili(b.y/48)):
+			draw_line(Vector2(a.x,j*48),Vector2(b.x,j*48),seam,0.8)
+		for j in range(12):
+			draw_rect(Rect2(a.x,-36+j*3,area.size.x,3),Color(0.04,0.06,0.09,j*0.015))
+		if b.y>0:
+			draw_rect(Rect2(a.x,0,area.size.x,b.y),Color("393e42") if not night else Color("202327"))
+			draw_rect(Rect2(a.x,0,area.size.x,2),Color("202528"))
+			draw_rect(Rect2(a.x,2,area.size.x,2),Color("545a60"))
+			for col in range(floori(a.x/96),ceili(b.x/96)):
+				draw_rect(Rect2(col*96,2,1,b.y),Color("16192068"))
+	elif not lake:
 		var y = floorf(a.y/320.0)*320
 		while y<0 and y<b.y:
 			strip("labTile",a.x,b.x,y)

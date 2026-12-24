@@ -22,8 +22,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [[ ! -f project.godot && -f RAGBOX-Godot-0.1.1.zip ]]; then
-            unzip -qn RAGBOX-Godot-0.1.1.zip
+          if [[ ! -f project.godot && -f RAGBOX-Godot-0.1.2.zip ]]; then
+            unzip -qn RAGBOX-Godot-0.1.2.zip
           fi
           test -f project.godot
           test -f tests/smoke.gd
